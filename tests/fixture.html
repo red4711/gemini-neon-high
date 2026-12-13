@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Google Gemini — Fixture DOM</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 24px; background: #131314; color: #e3e3e3; }
+    .hidden { display: none !important; }
+    bard-mode-switcher { display: inline-block; }
+    button { padding: 8px 14px; border-radius: 999px; border: 1px solid #444; background: #1e1f20; color: #e3e3e3; cursor: pointer; }
+    .cdk-overlay-pane { margin-top: 12px; width: 320px; border-radius: 14px; border: 1px solid #3c4043; background: #1e1f20; padding: 8px; }
+    gem-menu { display: block; }
+    gem-menu-item, [data-test-id="thinking-level-option"], .thinking-level-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    }
+    gem-menu-item[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+    gem-menu-item.selected, [data-test-id="thinking-level-option"].selected { background: #2c2e33; }
+    .sublabel { font-size: 12px; color: #9aa0a6; }
+    .thinking-level-divider { height: 1px; background: #3c4043; margin: 8px 0; }
+    .submenu-pane { margin-top: 8px; margin-left: 16px; border: 1px solid #5f6368; border-radius: 10px; padding: 6px; background: #282a2c; }
+    rich-textarea { display: block; margin-top: 24px; min-height: 60px; padding: 12px; border: 1px solid #444; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <chat-app>
+    <input-area-v2>
+      <bard-mode-switcher>
+        <div role="group" class="pill-ui-logo-container gem-menu-redesign under-input">
+          <button
+            type="button"
+            data-test-id="bard-mode-menu-button"
+            class="mdc-button mat-mdc-button input-area-switch"
+            aria-label="Open mode picker, currently Auto"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="ng-menu-fixture-1"
+          >
+            <div data-test-id="logo-pill-label-container" class="logo-pill-label-container input-area-switch-label">
+              <span id="active-mode-span">Auto</span>
+            </div>
+          </button>
+          <gem-popover glassmenutheme=""></gem-popover>
+        </div>
+      </bard-mode-switcher>
+      <rich-textarea id="prompt-box" contenteditable="true" aria-label="Enter a prompt here"></rich-textarea>
+    </input-area-v2>
+  </chat-app>
+
+  <div class="cdk-overlay-container" id="overlay-root"></div>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const LAYOUT = params.get('layout') || 'gem-menu'; // 'gem-menu' | 'thinking-picker'
+      const SIGNED_OUT = params.get('signedOut') === '1';
+
+      const MODELS = [
+        { id: 'cf41b0e0dd7d53e5', key: 'auto', pill: 'Auto', label: 'Auto', sublabel: 'Adapts to your needs', display: 'Auto', supportsThinking: false },
+        { id: '1a43ad63cc8a7f9a', key: 'hydrogen', pill: '4 Hydrogen', label: 'Everyday help', sublabel: '4 Hydrogen', display: 'Gemini 4 Hydrogen', supportsThinking: false },
+        { id: '948b866104ccf484', key: 'neon', pill: '4 Neon', label: 'Deeper analysis', sublabel: '4 Neon', display: 'Gemini 4 Neon', supportsThinking: true },
+        { id: 'b1e46a6037e6aa9f', key: 'carbon', pill: '4 Carbon', label: 'Code & complex work', sublabel: '4 Carbon', display: 'Gemini 4 Carbon', supportsThinking: true },
+      ];
+
+      const LEVELS = [
+        { key: 'low', label: 'Low', desc: 'Faster responses' },
+        { key: 'medium', label: 'Medium', desc: 'Balanced reasoning' },
+        { key: 'high', label: 'High', desc: 'Deep reasoning' },
+        { key: 'xhigh', label: 'XHigh', desc: 'Maximum reasoning effort' },
+      ];
+
+      const state = {
+        layout: LAYOUT,
+        signedOut: SIGNED_OUT,
+        modelKey: params.get('initialModel') || 'auto',
+        thought_level: params.get('initialLevel') || 'medium',
+        menuOpen: false,
+        thinkingExpanded: false,
+        modeButtonClicks: 0,
+        modeOptionClicks: 0,
+        thinkingTriggerClicks: 0,
+        thinkingOptionClicks: 0,
+      };
+
+      const modeBtn = document.querySelector('button[data-test-id="bard-mode-menu-button"]');
+      const activeSpan = document.getElementById('active-mode-span');
+      const overlayRoot = document.getElementById('overlay-root');
+
+      function getCurrentModel() {
+        return MODELS.find((m) => m.key === state.modelKey) || MODELS[0];
+      }
+
+      function getCurrentLevel() {
+        return LEVELS.find((l) => l.key === state.thought_level) || LEVELS[1];
+      }
+
+      function updateTriggerLabel() {
+        const m = getCurrentModel();
+        activeSpan.textContent = m.pill;
+        modeBtn.setAttribute('aria-label', `Open mode picker, currently ${m.pill}`);
+        modeBtn.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');
+      }
+
+      function renderOverlay() {
+        overlayRoot.innerHTML = '';
+        if (!state.menuOpen) return;
+
+        const pane = document.createElement('div');
+        pane.id = 'cdk-overlay-0';
+        pane.className = 'cdk-overlay-pane';
+
+        const container = document.createElement('div');
+        container.className = 'container';
+
+        const shield = document.createElement('div');
+        shield.className = 'popover-click-shield';
+        shield.setAttribute('aria-hidden', 'true');
+        shield.addEventListener('click', () => {
+          state.menuOpen = false;
+          state.thinkingExpanded = false;
+          syncUI();
+        });
+
+        const menuWrap = document.createElement('div');
+        menuWrap.setAttribute('data-test-id', 'bard-mode-desktop-gem-menu');
+        menuWrap.className = 'popover-menu';
+
+        const gemMenu = document.createElement('gem-menu');
+        gemMenu.id = 'ng-menu-fixture-1';
+        gemMenu.setAttribute('role', 'menu');
+        gemMenu.setAttribute('data-test-id', 'gem-mode-menu');
+        gemMenu.setAttribute('data-visible', 'true');
+
+        for (const m of MODELS) {
+          const disabled = state.signedOut && m.key !== 'auto';
+          const selected = state.modelKey === m.key;
+          const item = document.createElement('gem-menu-item');
+          item.setAttribute('role', 'menuitemradio');
+          item.setAttribute('data-mode-id', disabled ? '' : m.id);
+          item.setAttribute('data-test-id', `bard-mode-option-${disabled ? '' : m.id}`);
+          item.setAttribute('aria-checked', selected ? 'true' : 'false');
+          item.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+          if (selected) item.classList.add('selected');
+
+          const content = document.createElement('gem-menu-item-content');
+          if (disabled) content.classList.add('disabled');
+          if (selected) content.classList.add('selected');
+          content.innerHTML = `
+            <div class="leading-container">
+              ${selected ? '<mat-icon fonticon="check" data-mat-icon-name="check"></mat-icon>' : ''}
+              ${disabled ? '<mat-icon fonticon="lock" data-mat-icon-name="lock"></mat-icon>' : ''}
+            </div>
+            <div class="label-container">
+              <span class="label"> ${m.label} </span>
+              <div class="sublabel">${m.sublabel}</div>
+            </div>
+          `;
+          item.appendChild(content);
+
+          item.addEventListener('click', () => {
+            state.modeOptionClicks += 1;
+            if (disabled) return;
+            state.modelKey = m.key;
+            // Realistic Gemini behavior: selecting a model closes the mode menu
+            // (and resets thinking level to medium unless already chosen in this flow).
+            state.menuOpen = false;
+            state.thinkingExpanded = false;
+            syncUI();
+          });
+
+          gemMenu.appendChild(item);
+        }
+
+        const currentModel = getCurrentModel();
+        const currentLevel = getCurrentLevel();
+
+        if (!state.signedOut && currentModel.supportsThinking) {
+          const divider = document.createElement('div');
+          divider.className = 'thinking-level-divider';
+          gemMenu.appendChild(divider);
+
+          if (state.layout === 'thinking-picker') {
+            // Layout B: <thinking-level-picker> component measured from TRJwtb
+            const picker = document.createElement('thinking-level-picker');
+            const box = document.createElement('div');
+            box.setAttribute('data-test-id', 'thinking-level-container');
+            box.className = 'thinking-level-container';
+
+            const header = document.createElement('button');
+            header.type = 'button';
+            header.setAttribute('role', 'menuitem');
+            header.className = 'thinking-level-header gds-body-m';
+            header.innerHTML = `
+              <span class="thinking-level-label">Thinking level</span>
+              <span data-test-id="thinking-level-current" class="thinking-level-current">${currentLevel.label}</span>
+            `;
+            header.addEventListener('click', () => {
+              state.thinkingTriggerClicks += 1;
+              state.thinkingExpanded = !state.thinkingExpanded;
+              syncUI();
+            });
+            box.appendChild(header);
+
+            if (state.thinkingExpanded) {
+              const list = document.createElement('div');
+              list.setAttribute('data-test-id', 'thinking-level-list');
+              list.className = 'thinking-level-list';
+
+              for (const lvl of LEVELS) {
+                const isSel = state.thought_level === lvl.key;
+                const opt = document.createElement('button');
+                opt.type = 'button';
+                opt.setAttribute('role', 'menuitem');
+                opt.setAttribute('data-test-id', 'thinking-level-option');
+                opt.className = 'thinking-level-option' + (isSel ? ' selected' : '');
+                opt.setAttribute('aria-checked', isSel ? 'true' : 'false');
+                opt.innerHTML = `
+                  <div class="thinking-level-option-content">
+                    <span data-test-id="thinking-level-option-title" class="thinking-level-option-title">${lvl.label}</span>
+                    <span class="thinking-level-option-description">${lvl.desc}</span>
+                  </div>
+                  ${isSel ? '<mat-icon data-test-id="thinking-level-check" class="thinking-level-check" fonticon="check"></mat-icon>' : ''}
+                `;
+                opt.addEventListener('click', () => {
+                  state.thinkingOptionClicks += 1;
+                  state.thought_level = lvl.key;
+                  state.menuOpen = false;
+                  state.thinkingExpanded = false;
+                  syncUI();
+                });
+                list.appendChild(opt);
+              }
+              box.appendChild(list);
+            }
+
+            picker.appendChild(box);
+            gemMenu.appendChild(picker);
+          } else {
+            // Layout A: gem-menu thinking_level submenu item measured from TRJwtb
+            const trigger = document.createElement('gem-menu-item');
+            trigger.setAttribute('role', 'menuitem');
+            trigger.setAttribute('value', 'thinking_level');
+            trigger.setAttribute('aria-haspopup', 'menu');
+            trigger.setAttribute('aria-expanded', state.thinkingExpanded ? 'true' : 'false');
+            trigger.innerHTML = `
+              <gem-menu-item-content>
+                <div class="label-container">
+                  <span class="label">Thinking level</span>
+                  <div class="sublabel">${currentLevel.label}</div>
+                </div>
+              </gem-menu-item-content>
+            `;
+            trigger.addEventListener('click', () => {
+              state.thinkingTriggerClicks += 1;
+              state.thinkingExpanded = true;
+              syncUI();
+            });
+            gemMenu.appendChild(trigger);
+
+            if (state.thinkingExpanded) {
+              const subWrap = document.createElement('div');
+              subWrap.className = 'submenu-pane';
+              const subMenu = document.createElement('gem-menu');
+              subMenu.setAttribute('role', 'menu');
+              subMenu.setAttribute('data-test-id', 'thinking-level-menu');
+
+              for (const lvl of LEVELS) {
+                const isSel = state.thought_level === lvl.key;
+                const opt = document.createElement('gem-menu-item');
+                opt.setAttribute('role', 'menuitemradio');
+                opt.setAttribute('aria-checked', isSel ? 'true' : 'false');
+                if (isSel) opt.classList.add('selected');
+                opt.innerHTML = `
+                  <gem-menu-item-content class="${isSel ? 'selected' : ''}">
+                    <div class="label-container">
+                      <span class="label">${lvl.label}</span>
+                      <div class="sublabel">${lvl.desc}</div>
+                    </div>
+                  </gem-menu-item-content>
+                `;
+                opt.addEventListener('click', () => {
+                  state.thinkingOptionClicks += 1;
+                  state.thought_level = lvl.key;
+                  state.menuOpen = false;
+                  state.thinkingExpanded = false;
+                  syncUI();
+                });
+                subMenu.appendChild(opt);
+              }
+              subWrap.appendChild(subMenu);
+              gemMenu.appendChild(subWrap);
+            }
+          }
+        }
+
+        menuWrap.appendChild(gemMenu);
+        container.appendChild(shield);
+        container.appendChild(menuWrap);
+        pane.appendChild(container);
+        overlayRoot.appendChild(pane);
+      }
+
+      function syncUI() {
+        updateTriggerLabel();
+        renderOverlay();
+      }
+
+      modeBtn.addEventListener('click', () => {
+        state.modeButtonClicks += 1;
+        state.menuOpen = !state.menuOpen;
+        if (!state.menuOpen) state.thinkingExpanded = false;
+        syncUI();
+      });
+
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && state.menuOpen) {
+          state.menuOpen = false;
+          state.thinkingExpanded = false;
+          syncUI();
+        }
+      });
+
+      // Helper hooks for headless-Chrome test assertions and SPA simulation
+      window.__fixture = {
+        getState() {
+          const m = getCurrentModel();
+          return {
+            layout: state.layout,
+            signedOut: state.signedOut,
+            modelKey: state.modelKey,
+            model: m.display,
+            thought_level: state.thought_level,
+            menuOpen: state.menuOpen,
+            modeButtonClicks: state.modeButtonClicks,
+            modeOptionClicks: state.modeOptionClicks,
+            thinkingTriggerClicks: state.thinkingTriggerClicks,
+            thinkingOptionClicks: state.thinkingOptionClicks,
+          };
+        },
+        resetPicker(modelKey, levelKey) {
+          state.modelKey = modelKey;
+          state.thought_level = levelKey;
+          state.menuOpen = false;
+          state.thinkingExpanded = false;
+          syncUI();
+        },
+      };
+
+      syncUI();
+    })();
+  </script>
+</body>
+</html>
